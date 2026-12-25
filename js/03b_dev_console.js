@@ -30,7 +30,7 @@
         const shell = document.getElementById('view-admin');
         if (!shell) return false; // shouldn't happen -- the empty shell ships in every index.html
         try {
-          const res = await fetch('admin-console.html?v=99');
+          const res = await fetch('admin-console.html?v=120');
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           shell.innerHTML = await res.text();
           adminConsoleLoaded = true;
@@ -128,6 +128,7 @@
       }
       if (id === 'examcats') renderExamCategoriesAdmin();
       if (id === 'feedback') renderFeedbackAdmin();
+      if (id === 'corrections') renderCorrectionsAdmin();
       if (id === 'branding') hydrateBrandingAdmin();
       // Each tab only knows what it fetched at load time (no realtime sync) -- a payment approved
       // or access edited on another device/tab wouldn't show up here otherwise, which is exactly

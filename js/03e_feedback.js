@@ -283,3 +283,235 @@
       }
     }
 
+
+    /* ----------------------------------------------------
+       QUESTION CORRECTIONS — a student reviewing an attempt can pick any question number from that
+       paper and suggest a correction (wrong key, wrong explanation, typo, translation...). Rows go to
+       `question_corrections` (see sql/add_question_corrections.sql: students insert/read only their own,
+       admin reads/resolves all). The admin sees one card per question ("3 students flagged Q17"),
+       and the student sees the outcome back on that question's card in the review screen.
+    ----------------------------------------------------- */
+    const CORRECTION_ISSUES = {
+      wrong_answer: 'The marked correct answer is wrong',
+      wrong_explanation: 'The explanation is wrong or incomplete',
+      question_error: 'Mistake in the question text',
+      option_error: 'Mistake in one of the options',
+      translation: 'Kannada translation problem',
+      other: 'Something else'
+    };
+    const CORRECTION_STATUS_LABEL = { new: 'Under review', accepted: 'Accepted — fix coming', fixed: 'Fixed ✓', rejected: 'Reviewed — no change' };
+    let myCorrections = {};     // `${paperId}::${qNum}` -> this student's latest suggestion for it
+    let correctionsAdmin = [];  // every row, for the admin queue
+
+    const correctionKey = (paperId, qNum) => `${paperId}::${qNum}`;
+    const correctionPaperId = (attempt) => String(attempt.paperId || attempt.id || 'unknown');
+
+    function correctionSnippet(q) {
+      return String((q && q.q_en) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    }
+
+    // The chip shown on each question card: either the "Suggest correction" button, or the outcome of
+    // what this student already sent (plus a way to send another once the earlier one is resolved).
+    function correctionChipHtml(qNum) {
+      if (!activeReviewAttempt) return '';
+      const row = myCorrections[correctionKey(correctionPaperId(activeReviewAttempt), qNum)];
+      const btn = `<button type="button" onclick="openCorrectionModal(${qNum})" class="text-[10px] font-bold text-indigo-600 hover:underline">✏️ ${row ? 'Suggest another' : 'Suggest correction'}</button>`;
+      if (!row) return btn;
+      const tone = row.status === 'fixed' || row.status === 'accepted' ? 'text-emerald-700' : (row.status === 'rejected' ? 'text-slate-500' : 'text-amber-700');
+      const note = row.admin_note ? ` title="${escapeHtml(row.admin_note)}"` : '';
+      const status = `<span class="text-[10px] font-bold ${tone}"${note}>✏️ ${escapeHtml(CORRECTION_STATUS_LABEL[row.status] || row.status)}</span>`;
+      return row.status === 'new' ? status : `${status} <span class="text-slate-300">·</span> ${btn}`;
+    }
+
+    function refreshCorrectionChips() {
+      if (!activeReviewAttempt) return;
+      document.querySelectorAll('[data-corr-chip]').forEach(el => { el.innerHTML = correctionChipHtml(Number(el.dataset.corrChip)); });
+    }
+
+    async function loadMyCorrections(attempt) {
+      myCorrections = {};
+      refreshCorrectionChips();
+      if (!attempt || !currentUser || !attempt.paperId) return;
+      const { data, error } = await supabaseClient.from('question_corrections').select('*')
+        .eq('paper_id', correctionPaperId(attempt)).eq('student_email', normalizeEmail(attempt.userEmail || currentUser.email))
+        .order('created_at', { ascending: true });
+      if (error) { console.warn('Could not load question corrections:', fmtErr(error)); return; }
+      if (activeReviewAttempt !== attempt) return; // the review was closed or switched meanwhile
+      (data || []).forEach(r => { myCorrections[correctionKey(r.paper_id, r.question_number)] = r; }); // later rows win
+      refreshCorrectionChips();
+    }
+
+    function showCorrectionMsg(text, type = 'error') {
+      const el = document.getElementById('correction-msg');
+      el.className = `p-2.5 rounded-lg text-xs border ${type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'}`;
+      el.innerText = text;
+      el.classList.remove('hidden');
+    }
+
+    function openCorrectionModal(qNum) {
+      const attempt = activeReviewAttempt;
+      if (!attempt) return;
+      if (!currentUser) return alert('Please sign in to suggest a correction.');
+      const total = (attempt.questionsSnapshot || []).length;
+      const sel = document.getElementById('correction-qnum');
+      sel.innerHTML = Array.from({ length: total }, (_, i) => `<option value="${i + 1}">Question ${i + 1}</option>`).join('');
+      sel.value = String(qNum && qNum <= total ? qNum : 1);
+      document.getElementById('correction-paper').innerText = attempt.paperTitle || 'This paper';
+      document.getElementById('correction-issue').value = 'wrong_answer';
+      document.getElementById('correction-option').value = '';
+      document.getElementById('correction-comment').value = '';
+      document.getElementById('correction-msg').classList.add('hidden');
+      onCorrectionQuestionChange();
+      onCorrectionIssueChange();
+      openModal('correction-modal');
+      setTimeout(() => document.getElementById('correction-comment').focus(), 50);
+    }
+
+    function closeCorrectionModal() { closeModal('correction-modal'); }
+
+    function onCorrectionQuestionChange() {
+      const attempt = activeReviewAttempt;
+      if (!attempt) return;
+      const qNum = Number(document.getElementById('correction-qnum').value);
+      const q = (attempt.questionsSnapshot || [])[qNum - 1];
+      document.getElementById('correction-qtext').innerText = correctionSnippet(q) || '(no text)';
+      const pending = myCorrections[correctionKey(correctionPaperId(attempt), qNum)];
+      const blocked = !!pending && pending.status === 'new';
+      document.getElementById('correction-submit-btn').disabled = blocked;
+      if (blocked) showCorrectionMsg("You've already suggested a correction for this question — it's under review.", 'success');
+      else document.getElementById('correction-msg').classList.add('hidden');
+    }
+
+    function onCorrectionIssueChange() {
+      const isKey = document.getElementById('correction-issue').value === 'wrong_answer';
+      document.getElementById('correction-option-wrap').classList.toggle('hidden', !isKey);
+    }
+
+    async function submitCorrection() {
+      const attempt = activeReviewAttempt;
+      if (!attempt || !currentUser) return showCorrectionMsg('Please sign in again and retry.');
+      const qNum = Number(document.getElementById('correction-qnum').value);
+      const q = (attempt.questionsSnapshot || [])[qNum - 1];
+      if (!q) return showCorrectionMsg('Pick a valid question number.');
+      const issue = document.getElementById('correction-issue').value;
+      const comment = document.getElementById('correction-comment').value.trim();
+      const option = issue === 'wrong_answer' ? (document.getElementById('correction-option').value || null) : null;
+      if (comment.length < 5) return showCorrectionMsg('Please explain what is wrong (at least a few words).');
+      if (comment.length > 1000) return showCorrectionMsg('Please keep it under 1000 characters.');
+
+      const btn = document.getElementById('correction-submit-btn');
+      const label = btn.innerText;
+      btn.disabled = true; btn.innerText = 'Sending…';
+      const row = {
+        paper_id: correctionPaperId(attempt),
+        paper_title: (attempt.paperTitle || '').slice(0, 200),
+        question_id: q.id != null ? String(q.id) : null,
+        question_number: qNum,
+        question_snippet: correctionSnippet(q),
+        student_email: normalizeEmail(currentUser.email),
+        issue_type: issue,
+        suggested_option: option,
+        comment
+      };
+      const { data, error } = await supabaseClient.from('question_corrections').insert([row]).select().maybeSingle();
+      btn.innerText = label; btn.disabled = false;
+
+      if (error) {
+        console.error('Correction insert failed:', fmtErr(error));
+        const msg = String(error.message || error);
+        if (error.code === '23505' || /duplicate key/i.test(msg)) {
+          myCorrections[correctionKey(row.paper_id, qNum)] = { ...row, status: 'new' };
+          refreshCorrectionChips(); onCorrectionQuestionChange();
+        } else if (/row-level security|violates/i.test(msg)) {
+          showCorrectionMsg("We couldn't verify your sign-in, or you've reached today's limit of 30 suggestions. Sign out, sign in again and retry.");
+        } else {
+          showCorrectionMsg('Could not send right now. Please try again in a moment.');
+        }
+        return;
+      }
+      myCorrections[correctionKey(row.paper_id, qNum)] = data || { ...row, status: 'new' };
+      refreshCorrectionChips();
+      showCorrectionMsg("Thank you — your suggestion has gone to the team. You'll see its status on this question.", 'success');
+      btn.disabled = true;
+      setTimeout(() => { closeCorrectionModal(); btn.disabled = false; }, 1500);
+    }
+
+    // ---------- Admin queue ----------
+    function groupCorrections(rows) {
+      const groups = new Map();
+      rows.forEach(r => {
+        const k = correctionKey(r.paper_id, r.question_number);
+        if (!groups.has(k)) groups.set(k, { key: k, paper_id: r.paper_id, paper_title: r.paper_title, question_number: r.question_number, snippet: r.question_snippet, rows: [] });
+        groups.get(k).rows.push(r);
+      });
+      return [...groups.values()].map(g => ({ ...g, pending: g.rows.filter(r => r.status === 'new') }));
+    }
+
+    async function renderCorrectionsAdmin() {
+      const root = document.getElementById('corrections-admin-list');
+      if (!root) return;
+      root.innerHTML = '<p class="text-slate-400 text-center py-6">Loading…</p>';
+      const { data, error } = await supabaseClient.from('question_corrections').select('*').order('created_at', { ascending: false }).limit(1000);
+      if (error) {
+        console.error('Failed to fetch question_corrections:', fmtErr(error));
+        root.innerHTML = '<p class="text-rose-600 text-center py-6 text-xs">Could not load suggestions. Check the database setup for question_corrections.</p>';
+        return;
+      }
+      correctionsAdmin = data || [];
+      const newCount = correctionsAdmin.filter(r => r.status === 'new').length;
+      const badge = document.getElementById('corrections-nav-badge');
+      if (badge) { badge.innerText = newCount; badge.classList.toggle('hidden', !newCount); }
+
+      const only = (document.getElementById('corrections-filter') || {}).value || 'new';
+      let groups = groupCorrections(correctionsAdmin);
+      if (only === 'new') groups = groups.filter(g => g.pending.length);
+      groups.sort((a, b) => b.pending.length - a.pending.length || new Date(b.rows[0].created_at) - new Date(a.rows[0].created_at));
+      if (!groups.length) {
+        root.innerHTML = `<p class="text-slate-400 text-center py-6 text-xs">${only === 'new' ? 'No open suggestions. 🎉' : 'No suggestions yet.'} Students send them from the review screen of any attempt.</p>`;
+        return;
+      }
+      root.innerHTML = groups.map(g => {
+        const open = g.pending.length > 0;
+        const votes = {};
+        g.pending.filter(r => r.suggested_option).forEach(r => { votes[r.suggested_option] = (votes[r.suggested_option] || 0) + 1; });
+        const voteLine = Object.keys(votes).length ? `<p class="text-[11px] text-indigo-700 font-bold">Suggested answer: ${Object.entries(votes).map(([o, n]) => `${n} say ${o}`).join(', ')}</p>` : '';
+        const k = escapeHtml(g.key).replace(/'/g, '&#39;');
+        return `
+          <div class="p-3.5 rounded-xl border ${open ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-white'} space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-900">${escapeHtml(g.paper_title || g.paper_id)} <span class="text-slate-400 font-mono">· Q${g.question_number}</span></p>
+                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(g.snippet || '')}</p>
+              </div>
+              ${open ? `<span class="shrink-0 text-[9px] font-bold uppercase bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded-full">${g.pending.length} open</span>` : ''}
+            </div>
+            ${voteLine}
+            <div class="space-y-1.5">
+              ${g.rows.map(r => `
+                <div class="text-[11px] border-l-2 ${r.status === 'new' ? 'border-amber-400' : 'border-slate-200'} pl-2">
+                  <span class="font-bold text-slate-700">${escapeHtml(CORRECTION_ISSUES[r.issue_type] || r.issue_type)}${r.suggested_option ? ` → ${escapeHtml(r.suggested_option)}` : ''}</span>
+                  <span class="text-slate-400"> · ${escapeHtml(r.student_email)} · ${fmtDateTime(r.created_at)}${r.status !== 'new' ? ` · ${escapeHtml(CORRECTION_STATUS_LABEL[r.status] || r.status)}` : ''}</span>
+                  <p class="text-slate-700 whitespace-pre-wrap">${escapeHtml(r.comment)}</p>
+                  ${r.admin_note ? `<p class="text-slate-400 italic">Note: ${escapeHtml(r.admin_note)}</p>` : ''}
+                </div>`).join('')}
+            </div>
+            ${open ? `<div class="flex flex-wrap gap-3 pt-1">
+              <button onclick="resolveCorrectionGroup('${k}','accepted')" class="text-[10px] font-bold text-emerald-700 hover:underline">Accept (I'll fix it)</button>
+              <button onclick="resolveCorrectionGroup('${k}','fixed')" class="text-[10px] font-bold text-emerald-700 hover:underline">Mark as fixed</button>
+              <button onclick="resolveCorrectionGroup('${k}','rejected')" class="text-[10px] font-bold text-rose-600 hover:underline">Reject</button>
+            </div>` : ''}
+          </div>`;
+      }).join('');
+    }
+
+    async function resolveCorrectionGroup(key, status) {
+      const g = groupCorrections(correctionsAdmin).find(x => x.key === key);
+      if (!g || !g.pending.length) return;
+      const note = prompt(status === 'rejected' ? 'Reason shown to the students (optional):' : 'Note shown to the students (optional):', '');
+      if (note === null) return;
+      const { error } = await supabaseClient.from('question_corrections')
+        .update({ status, admin_note: note.trim() || null, resolved_at: new Date().toISOString() })
+        .eq('paper_id', g.paper_id).eq('question_number', g.question_number).eq('status', 'new');
+      if (error) return alert('Could not update: ' + fmtErr(error));
+      renderCorrectionsAdmin();
+    }
