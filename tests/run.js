@@ -535,6 +535,139 @@ const { chromium } = require('playwright');
       renderMobileMenu();
     }
 
+    // ============================================================
+    // Group: students suggest question corrections from the attempt review
+    // ============================================================
+    {
+      const realFrom = supabaseClient.from;
+      const realPrompt = window.prompt, realAlert = window.alert;
+      const log = { inserts: [], updates: [] };
+      let presetRows = [];        // what a question_corrections SELECT returns
+      let insertError = null;     // force an error on insert
+      const finish = (b) => {
+        if (b._table !== 'question_corrections') return { data: [], error: null };
+        if (b._op === 'insert') {
+          if (insertError) return { data: null, error: insertError };
+          log.inserts.push(b._rows[0]);
+          return { data: { ...b._rows[0], id: 99, status: 'new', created_at: new Date().toISOString() }, error: null };
+        }
+        if (b._op === 'update') { log.updates.push({ payload: b._p, eq: b._eq }); return { data: null, error: null }; }
+        return { data: presetRows, error: null };
+      };
+      supabaseClient.from = (table) => {
+        const b = { _table: table,
+          select() { return b; }, insert(r) { b._op = 'insert'; b._rows = r; return b; },
+          update(p) { b._op = 'update'; b._p = p; return b; },
+          eq(k, v) { (b._eq = b._eq || {})[k] = v; return b; }, order() { return b; }, limit() { return b; }, in() { return b; }, neq() { return b; },
+          maybeSingle() { return Promise.resolve(finish(b)); },
+          then(res, rej) { return Promise.resolve(finish(b)).then(res, rej); } };
+        return b;
+      };
+      const tick = () => new Promise(r => setTimeout(r, 30));
+      const mkQ = (n) => ({ id: 'q_' + n, q_en: `<b>Question ${n}</b> about the Constitution`, q_kn: '', options_en: ['a', 'b', 'c', 'd'], correct: 'A', exp: 'expl', subject: 'Polity' });
+      const fakeAttempt = { id: 'att_corr', userEmail: 'stu@example.com', paperId: 'paper_x', paperTitle: 'Polity Test 1', badge: 'UPSC CSE', date: '01/01/2027',
+        schemeDesc: '+2 / -0.67', score: 2, maxMarks: 6, accuracy: 33, schemeSnapshot: { marksCorrect: 2, marksWrong: 0.67, examBadge: 'UPSC CSE' },
+        questionsSnapshot: [mkQ(1), mkQ(2), mkQ(3)], userSelections: { 1: 'A', 2: 'B' }, questionTimes: {} };
+      const savedUser = currentUser, savedAttempts = userAttempts;
+      currentUser = { email: 'Stu@Example.com', name: 'Stu', role: 'student', viaSupabaseAuth: true };
+      userAttempts = [fakeAttempt];
+      let alerted = '';
+      window.alert = (m) => { alerted = m; };
+
+      openAttemptReview('att_corr');
+      await tick();
+      const chips = [...document.querySelectorAll('[data-corr-chip]')];
+      ok('corr_every_review_card_has_suggest_button',
+        chips.length === 3 && chips.every(c => c.innerText.includes('Suggest correction')));
+
+      openCorrectionModal(2);
+      ok('corr_modal_opens_prefilled_with_question_number',
+        !document.getElementById('correction-modal').classList.contains('hidden')
+        && document.getElementById('correction-qnum').value === '2'
+        && document.getElementById('correction-qnum').options.length === 3
+        && document.getElementById('correction-qtext').innerText.includes('Question 2 about the Constitution'));
+
+      document.getElementById('correction-comment').value = 'no';
+      await submitCorrection();
+      ok('corr_too_short_comment_is_rejected_without_sending',
+        log.inserts.length === 0 && !document.getElementById('correction-msg').classList.contains('hidden'));
+
+      document.getElementById('correction-option').value = 'C';
+      document.getElementById('correction-comment').value = 'The key should be C as per Article 21A, 86th Amendment.';
+      await submitCorrection();
+      const sent = log.inserts[0] || {};
+      ok('corr_valid_suggestion_is_sent_with_full_context',
+        log.inserts.length === 1 && sent.paper_id === 'paper_x' && sent.question_number === 2 && sent.question_id === 'q_2'
+        && sent.student_email === 'stu@example.com' && sent.issue_type === 'wrong_answer' && sent.suggested_option === 'C'
+        && sent.paper_title === 'Polity Test 1' && sent.question_snippet.startsWith('Question 2'));
+      ok('corr_card_shows_under_review_after_sending',
+        document.querySelector('[data-corr-chip="2"]').innerText.includes('Under review')
+        && document.querySelector('[data-corr-chip="1"]').innerText.includes('Suggest correction'));
+
+      closeCorrectionModal();
+      openCorrectionModal(2);
+      ok('corr_second_open_suggestion_for_same_question_is_blocked',
+        document.getElementById('correction-submit-btn').disabled === true);
+
+      openCorrectionModal(3);
+      document.getElementById('correction-issue').value = 'other';
+      onCorrectionIssueChange();
+      document.getElementById('correction-option').value = 'B';
+      document.getElementById('correction-comment').value = 'Typo in the last line of the question.';
+      await submitCorrection();
+      ok('corr_option_only_sent_for_wrong_answer_type',
+        log.inserts.length === 2 && log.inserts[1].issue_type === 'other' && log.inserts[1].suggested_option === null
+        && document.getElementById('correction-option-wrap').classList.contains('hidden'));
+
+      // Already-resolved suggestion loaded from the database
+      presetRows = [{ paper_id: 'paper_x', question_number: 1, status: 'fixed', admin_note: 'Key corrected', student_email: 'stu@example.com' }];
+      await loadMyCorrections(fakeAttempt);
+      const c1 = document.querySelector('[data-corr-chip="1"]').innerText;
+      ok('corr_resolved_suggestion_shows_outcome_and_allows_another', c1.includes('Fixed') && c1.includes('Suggest another'));
+
+      // Duplicate (unique index) is reported kindly, not as a failure
+      presetRows = [];
+      myCorrections = {};
+      refreshCorrectionChips();
+      insertError = { code: '23505', message: 'duplicate key value violates unique constraint' };
+      openCorrectionModal(1);
+      document.getElementById('correction-comment').value = 'Option B is also acceptable here.';
+      await submitCorrection();
+      ok('corr_duplicate_error_is_friendly',
+        document.getElementById('correction-msg').innerText.includes('already suggested')
+        && document.querySelector('[data-corr-chip="1"]').innerText.includes('Under review'));
+      insertError = null;
+      closeCorrectionModal();
+
+      // ---- admin queue ----
+      const mk = (id, q, email, status, opt) => ({ id, paper_id: 'paper_x', paper_title: 'Polity Test 1', question_number: q, question_snippet: 'Question ' + q,
+        student_email: email, issue_type: 'wrong_answer', suggested_option: opt, comment: 'c' + id, status, admin_note: null, created_at: '2027-01-02T10:00:00Z' });
+      presetRows = [mk(1, 17, 'a@x.com', 'new', 'B'), mk(2, 17, 'b@x.com', 'new', 'B'), mk(3, 17, 'c@x.com', 'new', 'C'), mk(4, 5, 'd@x.com', 'fixed', 'A')];
+      await ensureAdminConsoleLoaded();
+      await renderCorrectionsAdmin();
+      const list = document.getElementById('corrections-admin-list').innerText;
+      ok('corr_admin_groups_by_question_with_counts_and_votes',
+        list.includes('Q17') && list.includes('3 open') && list.includes('2 say B') && list.includes('1 say C') && !list.includes('Q5'));
+      document.getElementById('corrections-filter').value = 'all';
+      await renderCorrectionsAdmin();
+      ok('corr_admin_all_filter_includes_resolved', document.getElementById('corrections-admin-list').innerText.includes('Q5'));
+      ok('corr_admin_nav_badge_counts_open_suggestions',
+        document.getElementById('corrections-nav-badge').innerText === '3');
+
+      window.prompt = () => 'Key corrected, thanks';
+      await resolveCorrectionGroup('paper_x::17', 'fixed');
+      const upd = log.updates[0] || {};
+      ok('corr_admin_resolve_updates_only_open_rows_of_that_question',
+        log.updates.length === 1 && upd.payload.status === 'fixed' && upd.payload.admin_note === 'Key corrected, thanks'
+        && !!upd.payload.resolved_at && upd.eq.paper_id === 'paper_x' && upd.eq.question_number === 17 && upd.eq.status === 'new');
+      document.getElementById('corrections-filter').value = 'new';
+
+      // restore
+      supabaseClient.from = realFrom; window.prompt = realPrompt; window.alert = realAlert;
+      currentUser = savedUser; userAttempts = savedAttempts; activeReviewAttempt = null; myCorrections = {};
+      closeModal('review-attempt-modal');
+    }
+
     return results;
   });
 

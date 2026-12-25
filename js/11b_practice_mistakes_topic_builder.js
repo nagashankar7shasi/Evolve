@@ -1244,8 +1244,10 @@
       // the box shows "…" until it resolves. If it fails, hide the value.
       computeAndShowPercentile(attempt);
 
+      myCorrections = {}; // never show another paper's "suggested" badges
       filterReviewQuestions('all');
       openModal('review-attempt-modal');
+      loadMyCorrections(attempt); // fills in "Under review / Fixed ✓" badges on the question cards
     }
 
     function filterReviewQuestions(filter) {
@@ -1303,6 +1305,7 @@
           <div class="flex justify-between items-center border-b pb-2 mb-2">
             <span class="font-bold text-slate-900">Question ${qNum}${q.subject ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">${escapeHtml(q.subject)}</span>` : ''} ${askedBadgeHtml(q)}</span>
             <span class="flex items-center gap-2">
+              <span data-corr-chip="${qNum}">${correctionChipHtml(qNum)}</span>
               ${qTime ? `<span class="text-[10px] text-slate-400 font-mono" title="Time spent viewing this question">⏱ ${fmtQTime(qTime)}</span>` : ''}
               <span class="font-bold px-2 py-0.5 rounded text-[10px] ${isRight ? 'bg-emerald-100 text-emerald-800' : (isSkipped ? 'bg-slate-200 text-slate-700' : 'bg-rose-100 text-rose-800')}">
                 ${isRight ? `Correct (+${s.marksCorrect})` : (isSkipped ? 'Unattempted (0.00)' : `Incorrect (-${s.marksWrong})`)}
