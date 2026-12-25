@@ -69,7 +69,7 @@
        load; this is the same utility classes, generated once at commit time instead. Rebuild with
        `npm run build-css` (see tailwind.config.js) whenever a new utility class is used anywhere
        in index.html or js/*.js that isn't already covered by the existing build. -->
-  <link rel="stylesheet" href="/css/tailwind.css?v=119">
+  <link rel="stylesheet" href="/css/tailwind.css?v=120">
   <!-- PapaParse for CSV parsing -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <!-- pdf-lib: stamps a watermark footer onto PDFs we host, at download/open time -->
@@ -77,7 +77,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Karla:wght@400;600;700;800&family=Playfair+Display:wght@700;900&display=swap" rel="stylesheet" />
   <!-- Add Supabase JS Client -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="/css/main.css?v=119">
+  <link rel="stylesheet" href="/css/main.css?v=120">
 
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"Globalisation and Public Administration","description":"How global integration changes administrative priorities, accountability and capacity.","url":"https://evolveplus.in/p/public-administration-globalisation-and-public-administration/","mainEntityOfPage":{"@type":"WebPage","@id":"https://evolveplus.in/p/public-administration-globalisation-and-public-administration/"},"inLanguage":"en","isAccessibleForFree":true,"datePublished":"2026-11-08T17:12:45.832Z","author":{"@type":"Organization","name":"Evolve+"},"publisher":{"@type":"Organization","name":"Evolve+","logo":{"@type":"ImageObject","url":"https://evolveplus.in/og-image.png"}}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://evolveplus.in/"},{"@type":"ListItem","position":2,"name":"Public Administration Notes","item":"https://evolveplus.in/p/public-administration-notes/"},{"@type":"ListItem","position":3,"name":"Paper I Resources -- Administrative Theory","item":"https://evolveplus.in/p/public-administration-paper-1-resources/"},{"@type":"ListItem","position":4,"name":"Concept Notes: Governance, Management Reform and Civil Society","item":"https://evolveplus.in/p/public-administration-governance-management-reform-civil-society/"},{"@type":"ListItem","position":5,"name":"Globalisation and Public Administration","item":"https://evolveplus.in/p/public-administration-globalisation-and-public-administration/"}]}]}</script>
 </head>
@@ -1028,6 +1028,7 @@
         <button onclick="filterReviewQuestions('incorrect')" class="rev-filter-btn px-2.5 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold" data-filter="incorrect">Incorrect Only</button>
         <button onclick="filterReviewQuestions('correct')" class="rev-filter-btn px-2.5 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold" data-filter="correct">Correct Only</button>
         <button onclick="filterReviewQuestions('skipped')" class="rev-filter-btn px-2.5 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold" data-filter="skipped">Unattempted</button>
+        <button onclick="openCorrectionModal()" class="ml-auto px-2.5 py-1 rounded border border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold">✏️ Suggest a correction</button>
       </div>
 
       <!-- Scrollable Questions Review List -->
@@ -1546,6 +1547,54 @@
              by Supabase itself (Dashboard -> Authentication -> Users), not by app code/state anymore. -->
         <p class="text-center text-slate-500">Forgot your password? Reset it in the Supabase Dashboard → Authentication → Users.</p>
       </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: SUGGEST A QUESTION CORRECTION (opened from the attempt review; sits above it) ================= -->
+  <div id="correction-modal" style="z-index:60" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 hidden" onclick="if(event.target===this) closeCorrectionModal()">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-3 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Suggest a correction</h3>
+          <p class="text-xs text-slate-500 mt-0.5" id="correction-paper"></p>
+        </div>
+        <button onclick="closeCorrectionModal()" class="text-slate-400 hover:text-slate-700 text-lg leading-none" aria-label="Close">✕</button>
+      </div>
+      <div id="correction-msg" class="hidden p-2.5 rounded-lg text-xs border"></div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1" for="correction-qnum">Question</label>
+        <select id="correction-qnum" onchange="onCorrectionQuestionChange()" class="w-full px-3 py-2 border rounded-lg text-sm bg-white"></select>
+        <p id="correction-qtext" class="mt-1.5 text-[11px] text-slate-500 leading-relaxed"></p>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1" for="correction-issue">What is wrong?</label>
+        <select id="correction-issue" onchange="onCorrectionIssueChange()" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+          <option value="wrong_answer">The marked correct answer is wrong</option>
+          <option value="wrong_explanation">The explanation is wrong or incomplete</option>
+          <option value="question_error">Mistake in the question text</option>
+          <option value="option_error">Mistake in one of the options</option>
+          <option value="translation">Kannada translation problem</option>
+          <option value="other">Something else</option>
+        </select>
+      </div>
+      <div id="correction-option-wrap">
+        <label class="block text-xs font-semibold text-slate-600 mb-1" for="correction-option">Which option do you think is correct?</label>
+        <select id="correction-option" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+          <option value="">Not sure</option>
+          <option value="A">A</option>
+          <option value="B">B</option>
+          <option value="C">C</option>
+          <option value="D">D</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1" for="correction-comment">Tell us what to fix <span class="text-rose-500">*</span></label>
+        <textarea id="correction-comment" rows="4" maxlength="1000" placeholder="e.g. Article 21A was inserted by the 86th Amendment, so option C is correct. Source: ..." class="w-full px-3 py-2 border rounded-lg text-sm outline-none focus:border-indigo-400"></textarea>
+        <p class="text-[10px] text-slate-400 mt-1">A source or reference helps us check it quickly.</p>
+      </div>
+      <button id="correction-submit-btn" onclick="submitCorrection()" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg text-sm transition disabled:opacity-50">
+        Send suggestion
+      </button>
     </div>
   </div>
 
@@ -2482,40 +2531,40 @@ B. Article 360 | 2. Financial Emergency</pre>
   </footer>
 
   <!-- ================= JAVASCRIPT ARCHITECTURE ================= -->
-  <script src="/js/00_supabase_init.js?v=119" defer></script>
-  <script src="/js/01_exam_category_master.js?v=119" defer></script>
-  <script src="/js/02_pricing_master_storage.js?v=119" defer></script>
-  <script src="/js/02a_bundles.js?v=119" defer></script>
-  <script src="/js/03_pricing_checkout.js?v=119" defer></script>
-  <script src="/js/03a_site_branding.js?v=119" defer></script>
-  <script src="/js/03b_dev_console.js?v=119" defer></script>
-  <script src="/js/03c_bundles_admin_editor.js?v=119" defer></script>
-  <script src="/js/03d_payment_claims.js?v=119" defer></script>
-  <script src="/js/03e_feedback.js?v=119" defer></script>
-  <script src="/js/03f_coupons.js?v=119" defer></script>
-  <script src="/js/04_access_permission_checkers.js?v=119" defer></script>
-  <script src="/js/05_student_entitlements_desk.js?v=119" defer></script>
-  <script src="/js/06_exam_pages_test_ingestion.js?v=119" defer></script>
-  <script src="/js/06a_test_paper_studio.js?v=119" defer></script>
-  <script src="/js/06b_mains_studio.js?v=119" defer></script>
-  <script src="/js/06c_mains_practice.js?v=119" defer></script>
-  <script src="/js/06d_mains_test_studio.js?v=119" defer></script>
-  <script src="/js/07_pdf_vault.js?v=119" defer></script>
-  <script src="/js/07a_pdf_publishing_wizard.js?v=119" defer></script>
-  <script src="/js/08_word_page_creator.js?v=119" defer></script>
-  <script src="/js/09_navigation_granular_controls.js?v=119" defer></script>
-  <script src="/js/09a_site_search.js?v=119" defer></script>
-  <script src="/js/10_omr_exam_engine.js?v=119" defer></script>
-  <script src="/js/11_dashboard_review_modal.js?v=119" defer></script>
-  <script src="/js/11a_study_planners.js?v=119" defer></script>
-  <script src="/js/11c_dashboard_access_layers.js?v=119" defer></script>
-  <script src="/js/11d_study_planner_admin_csv.js?v=119" defer></script>
-  <script src="/js/11b_practice_mistakes_topic_builder.js?v=119" defer></script>
-  <script src="/js/12_authentication_export.js?v=119" defer></script>
-  <script src="/js/12a_email.js?v=119" defer></script>
-  <script src="/js/12b_home_page_configuration.js?v=119" defer></script>
-  <script src="/js/13_announcements.js?v=119" defer></script>
-  <script src="/js/14_student_directory_admin.js?v=119" defer></script>
-  <script src="/js/15_backup_export_restore.js?v=119" defer></script>
+  <script src="/js/00_supabase_init.js?v=120" defer></script>
+  <script src="/js/01_exam_category_master.js?v=120" defer></script>
+  <script src="/js/02_pricing_master_storage.js?v=120" defer></script>
+  <script src="/js/02a_bundles.js?v=120" defer></script>
+  <script src="/js/03_pricing_checkout.js?v=120" defer></script>
+  <script src="/js/03a_site_branding.js?v=120" defer></script>
+  <script src="/js/03b_dev_console.js?v=120" defer></script>
+  <script src="/js/03c_bundles_admin_editor.js?v=120" defer></script>
+  <script src="/js/03d_payment_claims.js?v=120" defer></script>
+  <script src="/js/03e_feedback.js?v=120" defer></script>
+  <script src="/js/03f_coupons.js?v=120" defer></script>
+  <script src="/js/04_access_permission_checkers.js?v=120" defer></script>
+  <script src="/js/05_student_entitlements_desk.js?v=120" defer></script>
+  <script src="/js/06_exam_pages_test_ingestion.js?v=120" defer></script>
+  <script src="/js/06a_test_paper_studio.js?v=120" defer></script>
+  <script src="/js/06b_mains_studio.js?v=120" defer></script>
+  <script src="/js/06c_mains_practice.js?v=120" defer></script>
+  <script src="/js/06d_mains_test_studio.js?v=120" defer></script>
+  <script src="/js/07_pdf_vault.js?v=120" defer></script>
+  <script src="/js/07a_pdf_publishing_wizard.js?v=120" defer></script>
+  <script src="/js/08_word_page_creator.js?v=120" defer></script>
+  <script src="/js/09_navigation_granular_controls.js?v=120" defer></script>
+  <script src="/js/09a_site_search.js?v=120" defer></script>
+  <script src="/js/10_omr_exam_engine.js?v=120" defer></script>
+  <script src="/js/11_dashboard_review_modal.js?v=120" defer></script>
+  <script src="/js/11a_study_planners.js?v=120" defer></script>
+  <script src="/js/11c_dashboard_access_layers.js?v=120" defer></script>
+  <script src="/js/11d_study_planner_admin_csv.js?v=120" defer></script>
+  <script src="/js/11b_practice_mistakes_topic_builder.js?v=120" defer></script>
+  <script src="/js/12_authentication_export.js?v=120" defer></script>
+  <script src="/js/12a_email.js?v=120" defer></script>
+  <script src="/js/12b_home_page_configuration.js?v=120" defer></script>
+  <script src="/js/13_announcements.js?v=120" defer></script>
+  <script src="/js/14_student_directory_admin.js?v=120" defer></script>
+  <script src="/js/15_backup_export_restore.js?v=120" defer></script>
 </body>
 </html>
